@@ -75,6 +75,7 @@ class WorkflowMatchPreviewItem(BaseModel):
     candidates: list[WorkflowPreviewCandidate] = Field(default_factory=list)
     suggested_amount: float
     unit_text: str | None = None
+    units_note: str | None = None
     price: float | None = None
     store: str | int | None = None
 
@@ -84,6 +85,7 @@ class WorkflowMatchPreviewItem(BaseModel):
 class WorkflowApplyItem(BaseModel):
     product_id: int
     amount: float
+    unit: str | None = None
     price: float | None = None
     location: str | int | None = None
     store: str | int | None = None
@@ -107,7 +109,7 @@ class WorkflowApplyItem(BaseModel):
             raise ValueError("price must not be negative")
         return value
 
-    @field_validator("best_before_date", "purchased_date", "note")
+    @field_validator("unit", "best_before_date", "purchased_date", "note")
     @classmethod
     def normalize_optional_fields(cls, value: str | None) -> str | None:
         return _normalize_optional_text(value)

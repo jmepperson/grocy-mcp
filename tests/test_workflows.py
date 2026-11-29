@@ -147,7 +147,8 @@ async def test_workflow_stock_intake_apply_data_accepts_int_location_and_store()
     client.add_stock.assert_awaited_once_with(12, 2, location_id=4, shopping_location_id=2)
     assert result["applied_items"][0]["location"] == 4
     assert result["applied_items"][0]["store"] == 2
-    client.get_objects.assert_not_called()
+    # only the product's units are looked up; the numeric ids are used as they are
+    assert {call.args[0] for call in client.get_objects.await_args_list} <= {"products"}
 
 
 async def test_workflow_match_products_preview_carries_price_and_store():

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from grocy_mcp.client import GrocyClient
 from grocy_mcp.core.resolve import resolve_location, resolve_product, resolve_store
+from grocy_mcp.core.units import all_product_units, product_units
 
 
 async def stock_overview(client: GrocyClient) -> str:
@@ -11,12 +12,15 @@ async def stock_overview(client: GrocyClient) -> str:
     items = await client.get_stock()
     if not items:
         return "No stock found."
+    measures = await all_product_units(client)
     lines = ["Current stock:"]
     for item in items:
         product = item.get("product") or {}
         name = product.get("name", f"Product {item.get('product_id')}")
         amount = item.get("amount", 0)
-        lines.append(f"  [{item.get('product_id', '?')}] {name} — {amount}")
+        measure = measures.get(int(item.get("product_id") or 0))
+        shown = measure.describe(amount) if measure else amount
+        lines.append(f"  [{item.get('product_id', '?')}] {name} — {shown}")
     return "\n".join(lines)
 
 
@@ -65,8 +69,12 @@ async def stock_product_info(client: GrocyClient, product: str) -> str:
     name = product_data.get("name", f"Product {product_id}")
     amount = info.get("stock_amount", 0)
     best_before = info.get("next_best_before_date", "unknown")
-
-    return f"Product: {name}\n  In stock: {amount}\n  Next best before: {best_before}"
+    measure = await product_units(client, product_id)
+    shown = measure.describe(amount) if measure.stock_qu else amount
+    text = f"Product: {name}\n  In stock: {shown}\n  Next best before: {best_before}"
+    if measure.converted:
+        text += f"\n  Units: {measure.explain()}. Give a unit with every amount."
+    return text
 
 
 async def stock_add(
@@ -79,9 +87,12 @@ async def stock_add(
     best_before_date: str | None = None,
     purchased_date: str | None = None,
     note: str | None = None,
+    unit: str | None = None,
 ) -> str:
     """Add stock for a product, optionally recording purchase price and location."""
     product_id = await resolve_product(client, product)
+    measure = await product_units(client, product_id, unit)
+    amount = measure.to_stock(amount, unit)
     data: dict = {}
     if price is not None:
         data["price"] = price
@@ -100,36 +111,53 @@ async def stock_add(
 
     detail = f" at {price:g}" if price is not None else ""
     detail += f" ({location})" if location is not None else ""
-    return f"Added {amount} of '{product}' to stock{detail}."
+    return f"Added {measure.describe(amount)} of '{product}' to stock{detail}."
 
 
-async def stock_consume(client: GrocyClient, product: str, amount: float, **kwargs) -> str:
+async def stock_consume(
+    client: GrocyClient, product: str, amount: float, unit: str | None = None, **kwargs
+) -> str:
     """Consume stock for a product."""
     product_id = await resolve_product(client, product)
+    measure = await product_units(client, product_id, unit)
+    amount = measure.to_stock(amount, unit)
     await client.consume_stock(product_id, amount, **kwargs)
-    return f"Consumed {amount} of '{product}' from stock."
+    return f"Consumed {measure.describe(amount)} of '{product}' from stock."
 
 
-async def stock_transfer(client: GrocyClient, product: str, amount: float, to_location: str) -> str:
+async def stock_transfer(
+    client: GrocyClient, product: str, amount: float, to_location: str, unit: str | None = None
+) -> str:
     """Transfer stock to a different location."""
     product_id = await resolve_product(client, product)
+    measure = await product_units(client, product_id, unit)
+    amount = measure.to_stock(amount, unit)
     location_id = await resolve_location(client, to_location)
     await client.transfer_stock(product_id, amount, location_id)
-    return f"Transferred {amount} of '{product}' to location '{to_location}'."
+    return f"Transferred {measure.describe(amount)} of '{product}' to location '{to_location}'."
 
 
-async def stock_inventory(client: GrocyClient, product: str, new_amount: float) -> str:
+async def stock_inventory(
+    client: GrocyClient, product: str, new_amount: float, unit: str | None = None
+) -> str:
     """Set the stock amount for a product via inventory."""
     product_id = await resolve_product(client, product)
+    measure = await product_units(client, product_id, unit)
+    # Zero is zero in any unit.
+    new_amount = measure.to_stock(new_amount, unit) if new_amount else new_amount
     await client.inventory_stock(product_id, new_amount)
-    return f"Inventory updated: '{product}' set to {new_amount}."
+    return f"Inventory updated: '{product}' set to {measure.describe(new_amount)}."
 
 
-async def stock_open(client: GrocyClient, product: str, amount: float = 1.0) -> str:
-    """Mark stock as opened for a product."""
+async def stock_open(
+    client: GrocyClient, product: str, amount: float | None = None, unit: str | None = None
+) -> str:
+    """Mark stock as opened. Without an amount: one package (or one stock unit)."""
     product_id = await resolve_product(client, product)
+    measure = await product_units(client, product_id, unit)
+    amount = measure.to_stock(amount, unit)
     await client.open_stock(product_id, amount)
-    return f"Opened {amount} of '{product}'."
+    return f"Opened {measure.describe(amount)} of '{product}'."
 
 
 async def stock_search(client: GrocyClient, query: str) -> str:
@@ -159,4 +187,8 @@ async def stock_barcode_lookup(client: GrocyClient, barcode: str) -> str:
     product = info.get("product") or {}
     name = product.get("name", f"Barcode {barcode}")
     amount = info.get("stock_amount", 0)
+    if product.get("id"):
+        measure = await product_units(client, product["id"])
+        if measure.stock_qu:
+            amount = measure.describe(amount)
     return f"Barcode {barcode}: {name} — {amount} in stock."

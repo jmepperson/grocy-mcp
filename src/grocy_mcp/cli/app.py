@@ -403,6 +403,7 @@ def cmd_stock_add(
         None, "--purchased-date", help="Purchase date (YYYY-MM-DD), defaults to today."
     ),
     note: str | None = typer.Option(None, "--note", "-n", help="Optional note."),
+    unit: str | None = typer.Option(None, "--unit", "-u", help="package, or a unit name."),
 ) -> None:
     """Add stock for a product, optionally recording purchase price and location."""
 
@@ -418,6 +419,7 @@ def cmd_stock_add(
                 best_before_date=best_before_date,
                 purchased_date=purchased_date,
                 note=note,
+                **({"unit": unit} if unit else {}),
             )
 
     _exec(_inner())
@@ -427,12 +429,13 @@ def cmd_stock_add(
 def cmd_stock_consume(
     product: str = typer.Argument(..., help="Product name or ID."),
     amount: float = typer.Argument(..., help="Quantity to consume."),
+    unit: str | None = typer.Option(None, "--unit", "-u", help="package, or a unit name."),
 ) -> None:
     """Consume stock for a product."""
 
     async def _inner():
         async with _client() as client:
-            return await stock_consume(client, product, amount)
+            return await stock_consume(client, product, amount, **({"unit": unit} if unit else {}))
 
     _exec(_inner())
 
@@ -442,12 +445,15 @@ def cmd_stock_transfer(
     product: str = typer.Argument(..., help="Product name or ID."),
     amount: float = typer.Argument(..., help="Quantity to transfer."),
     to_location: str = typer.Argument(..., help="Destination location name or ID."),
+    unit: str | None = typer.Option(None, "--unit", "-u", help="package, or a unit name."),
 ) -> None:
     """Transfer stock to a different location."""
 
     async def _inner():
         async with _client() as client:
-            return await stock_transfer(client, product, amount, to_location)
+            return await stock_transfer(
+                client, product, amount, to_location, **({"unit": unit} if unit else {})
+            )
 
     _exec(_inner())
 
@@ -456,12 +462,15 @@ def cmd_stock_transfer(
 def cmd_stock_inventory(
     product: str = typer.Argument(..., help="Product name or ID."),
     new_amount: float = typer.Argument(..., help="New total stock quantity."),
+    unit: str | None = typer.Option(None, "--unit", "-u", help="package, or a unit name."),
 ) -> None:
     """Set stock amount for a product via inventory adjustment."""
 
     async def _inner():
         async with _client() as client:
-            return await stock_inventory(client, product, new_amount)
+            return await stock_inventory(
+                client, product, new_amount, **({"unit": unit} if unit else {})
+            )
 
     _exec(_inner())
 
@@ -470,12 +479,13 @@ def cmd_stock_inventory(
 def cmd_stock_open(
     product: str = typer.Argument(..., help="Product name or ID."),
     amount: float = typer.Argument(1.0, help="Quantity to mark as opened."),
+    unit: str | None = typer.Option(None, "--unit", "-u", help="package, or a unit name."),
 ) -> None:
     """Mark stock as opened for a product."""
 
     async def _inner():
         async with _client() as client:
-            return await stock_open(client, product, amount)
+            return await stock_open(client, product, amount, **({"unit": unit} if unit else {}))
 
     _exec(_inner())
 
@@ -550,12 +560,15 @@ def cmd_shopping_add(
     amount: float = typer.Option(1.0, "--amount", "-a", help="Quantity to add."),
     list_id: int = typer.Option(1, "--list-id", "-l", help="Shopping list ID."),
     note: str | None = typer.Option(None, "--note", "-n", help="Optional note."),
+    unit: str | None = typer.Option(None, "--unit", "-u", help="package, or a unit name."),
 ) -> None:
     """Add a product to the shopping list."""
 
     async def _inner():
         async with _client() as client:
-            return await shopping_list_add(client, product, amount, list_id, note)
+            return await shopping_list_add(
+                client, product, amount, list_id, note, **({"unit": unit} if unit else {})
+            )
 
     _exec(_inner())
 
@@ -618,12 +631,15 @@ def cmd_shopping_add_missing(
 def cmd_shopping_set_amount(
     item_id: int = typer.Argument(..., help="Shopping list item ID."),
     amount: float = typer.Argument(..., help="New quantity."),
+    unit: str | None = typer.Option(None, "--unit", "-u", help="package, or a unit name."),
 ) -> None:
     """Set the quantity for a shopping list item."""
 
     async def _inner():
         async with _client() as client:
-            return await shopping_list_set_amount(client, item_id, amount)
+            return await shopping_list_set_amount(
+                client, item_id, amount, **({"unit": unit} if unit else {})
+            )
 
     _exec(_inner())
 
@@ -768,12 +784,15 @@ def cmd_recipe_add_ingredient(
     recipe: str = typer.Argument(..., help="Recipe name or ID."),
     product: str = typer.Argument(..., help="Product name."),
     amount: float = typer.Option(1.0, "--amount", "-a", help="Quantity."),
+    unit: str | None = typer.Option(None, "--unit", "-u", help="package, or a unit name."),
 ) -> None:
     """Add an ingredient to an existing recipe by product name."""
 
     async def _inner():
         async with _client() as client:
-            return await recipe_add_ingredient(client, recipe, product, amount)
+            return await recipe_add_ingredient(
+                client, recipe, product, amount, **({"unit": unit} if unit else {})
+            )
 
     _exec(_inner())
 
