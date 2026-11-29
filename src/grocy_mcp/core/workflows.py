@@ -9,6 +9,7 @@ from pydantic import BaseModel, ValidationError
 
 from grocy_mcp.client import GrocyClient
 from grocy_mcp.core.resolve import resolve_location, resolve_store
+from grocy_mcp.core.units import product_units
 from grocy_mcp.exceptions import GrocyValidationError
 from grocy_mcp.workflow_models import (
     WorkflowApplyItem,
@@ -135,8 +136,19 @@ async def workflow_match_products_preview_data(
         elif len(matched_products) > 1:
             status = "ambiguous"
 
+        units_note = None
+        if matched_product_id is not None:
+            product = matched_products[0]
+            if product.get("qu_id_purchase") != product.get("qu_id_stock"):
+                measure = await product_units(client, matched_product_id)
+                if measure.converted:
+                    units_note = (
+                        f"{measure.explain()}. Apply with a unit: {', '.join(measure.accepted())}."
+                    )
+
         preview_items.append(
             WorkflowMatchPreviewItem(
+                units_note=units_note,
                 input_index=index,
                 label=item.label,
                 status=status,
@@ -166,9 +178,11 @@ async def workflow_match_products_preview(client: GrocyClient, items: list[dict]
         amount = item["suggested_amount"]
         unit_suffix = f" {item['unit_text']}" if item.get("unit_text") else ""
         if item["status"] == "matched":
+            note = f". {item['units_note']}" if item.get("units_note") else ""
             lines.append(
                 f"  [{item['input_index']}] {item['label']}: matched to "
-                f"{item['matched_product_name']} (ID {item['matched_product_id']}) - {amount}{unit_suffix}"
+                f"{item['matched_product_name']} (ID {item['matched_product_id']}) - "
+                f"{amount}{unit_suffix}{note}"
             )
         elif item["status"] == "ambiguous":
             candidates = ", ".join(
@@ -195,9 +209,10 @@ async def workflow_stock_intake_preview(client: GrocyClient, items: list[dict] |
     for item in preview_items:
         amount = item["suggested_amount"]
         if item["status"] == "matched":
+            note = f". {item['units_note']}" if item.get("units_note") else ""
             lines.append(
                 f"  [{item['input_index']}] {item['label']}: add {amount} to "
-                f"{item['matched_product_name']} (ID {item['matched_product_id']})"
+                f"{item['matched_product_name']} (ID {item['matched_product_id']}){note}"
             )
         elif item["status"] == "ambiguous":
             candidates = ", ".join(
@@ -220,7 +235,14 @@ async def workflow_stock_intake_apply_data(client: GrocyClient, items: list[dict
     """
     parsed_items = _parse_model_list(items, WorkflowApplyItem, "items")
 
+    # Convert every amount first, so a unit problem stops the batch before anything is added.
+    converted = []
     for item in parsed_items:
+        measure = await product_units(client, item.product_id, item.unit)
+        converted.append((measure, measure.to_stock(item.amount, item.unit)))
+
+    applied = []
+    for item, (measure, amount) in zip(parsed_items, converted):
         data: dict = {}
         if item.price is not None:
             data["price"] = item.price
@@ -234,12 +256,13 @@ async def workflow_stock_intake_apply_data(client: GrocyClient, items: list[dict
             data["purchased_date"] = item.purchased_date
         if item.note is not None:
             data["note"] = item.note
-        await client.add_stock(item.product_id, item.amount, **data)
+        await client.add_stock(item.product_id, amount, **data)
+        record = item.model_dump(exclude_none=True)
+        if measure.stock_qu:
+            record["added"] = measure.describe(amount)
+        applied.append(record)
 
-    return {
-        "applied_count": len(parsed_items),
-        "applied_items": [item.model_dump(exclude_none=True) for item in parsed_items],
-    }
+    return {"applied_count": len(applied), "applied_items": applied}
 
 
 async def workflow_stock_intake_apply(client: GrocyClient, items: list[dict] | object) -> str:
@@ -249,7 +272,8 @@ async def workflow_stock_intake_apply(client: GrocyClient, items: list[dict] | o
     for item in result["applied_items"]:
         detail = f" at {item['price']:g}" if item.get("price") is not None else ""
         detail += f" ({item['note']})" if item.get("note") else ""
-        lines.append(f"  Product ID {item['product_id']}: added {item['amount']}{detail}")
+        added = item.get("added", item["amount"])
+        lines.append(f"  Product ID {item['product_id']}: added {added}{detail}")
     return "\n".join(lines)
 
 
@@ -274,7 +298,10 @@ async def workflow_shopping_reconcile_preview_data(
 
     preview_items: list[dict] = []
     for index, item in enumerate(parsed_items):
-        remaining_purchase = item.amount
+        # Shopping list rows, and so this preview, are in the product's stock unit.
+        measure = await product_units(client, item.product_id, item.unit)
+        purchased = measure.to_stock(item.amount, item.unit)
+        remaining_purchase = purchased
         actions: list[WorkflowShoppingReconcilePreviewAction] = []
         for state in state_by_product.get(item.product_id, []):
             if remaining_purchase <= 0:
@@ -316,7 +343,7 @@ async def workflow_shopping_reconcile_preview_data(
             WorkflowShoppingReconcilePreviewItem(
                 input_index=index,
                 product_id=item.product_id,
-                purchased_amount=item.amount,
+                purchased_amount=purchased,
                 status=status,
                 actions=actions,
                 unapplied_amount=remaining_purchase,

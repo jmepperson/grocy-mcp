@@ -181,6 +181,22 @@ The MCP server currently supports:
 
 That keeps the project easier to test, safer for mutations, and usable by any model or automation stack.
 
+## Units and packages
+
+Grocy keeps stock, shopping-list and recipe amounts in each product's **stock unit**. The tools that
+take an amount also take an optional `unit`:
+
+- `"package"` means the unit the product is bought in (its purchase unit).
+- A unit name or abbreviation (`oz`, `g`, `fl oz`, `piece`, ...) is converted with Grocy's own quantity
+  unit conversions.
+- If a product is bought in one unit and stocked in another (say bought by the piece, tracked in
+  ounces), `unit` is **required**, so "add 2" cannot silently mean 2 ounces. The error names the units
+  that work.
+- Otherwise leaving `unit` out means the stock unit, as before.
+
+With no amount, `shopping_list_add`, `stock_open` and `recipe_add_ingredient` use one package.
+The generic `entity_create` / `entity_update` tools write raw values and do not convert.
+
 ## Stable workflow contracts
 
 The workflow layer is designed for multi-step, confirmation-first flows.

@@ -175,6 +175,7 @@ def create_mcp_server() -> FastMCP:
         best_before_date: str | None = None,
         purchased_date: str | None = None,
         note: str | None = None,
+        unit: str | None = None,
     ) -> str:
         """Add stock for a product (e.g. after a purchase).
 
@@ -190,6 +191,9 @@ def create_mcp_server() -> FastMCP:
             best_before_date: Best-before date in YYYY-MM-DD format.
             purchased_date: Purchase date in YYYY-MM-DD format (defaults to today).
             note: Free-text note about the purchase.
+            unit: "package" (the unit it is bought in) or a unit name such as "oz",
+                "g" or "fl oz". Required for products bought in one unit and stocked
+                in another; otherwise omit it to use the stock unit.
         """
         async with _get_client() as client:
             return await stock_add(
@@ -202,33 +206,42 @@ def create_mcp_server() -> FastMCP:
                 best_before_date=best_before_date,
                 purchased_date=purchased_date,
                 note=note,
+                unit=unit,
             )
 
     @mcp.tool()
-    async def stock_consume_tool(product: str, amount: float) -> str:
+    async def stock_consume_tool(product: str, amount: float, unit: str | None = None) -> str:
         """Consume stock for a product (reduces the quantity on hand).
 
         Args:
             product: Product name (e.g. "Milk") or numeric product ID.
             amount: Quantity to consume.
+            unit: "package" (the unit it is bought in) or a unit name such as "oz",
+                "g" or "fl oz". Required for products bought in one unit and stocked
+                in another; otherwise omit it to use the stock unit.
         """
         async with _get_client() as client:
-            return await stock_consume(client, product, amount)
+            return await stock_consume(client, product, amount, unit=unit)
 
     @mcp.tool()
-    async def stock_transfer_tool(product: str, amount: float, to_location: str) -> str:
+    async def stock_transfer_tool(
+        product: str, amount: float, to_location: str, unit: str | None = None
+    ) -> str:
         """Move stock of a product to a different storage location.
 
         Args:
             product: Product name (e.g. "Milk") or numeric product ID.
             amount: Quantity to transfer.
             to_location: Destination location name (e.g. "Fridge") or numeric location ID.
+            unit: "package" (the unit it is bought in) or a unit name such as "oz",
+                "g" or "fl oz". Required for products bought in one unit and stocked
+                in another; otherwise omit it to use the stock unit.
         """
         async with _get_client() as client:
-            return await stock_transfer(client, product, amount, to_location)
+            return await stock_transfer(client, product, amount, to_location, unit=unit)
 
     @mcp.tool()
-    async def stock_inventory_tool(product: str, new_amount: float) -> str:
+    async def stock_inventory_tool(product: str, new_amount: float, unit: str | None = None) -> str:
         """Correct the stock level for a product by setting an absolute quantity.
 
         Use this when the actual count differs from what Grocy shows — e.g. after
@@ -237,20 +250,28 @@ def create_mcp_server() -> FastMCP:
         Args:
             product: Product name (e.g. "Milk") or numeric product ID.
             new_amount: The corrected total stock quantity.
+            unit: "package" (the unit it is bought in) or a unit name such as "oz",
+                "g" or "fl oz". Required for products bought in one unit and stocked
+                in another; otherwise omit it to use the stock unit.
         """
         async with _get_client() as client:
-            return await stock_inventory(client, product, new_amount)
+            return await stock_inventory(client, product, new_amount, unit=unit)
 
     @mcp.tool()
-    async def stock_open_tool(product: str, amount: float = 1.0) -> str:
+    async def stock_open_tool(
+        product: str, amount: float | None = None, unit: str | None = None
+    ) -> str:
         """Mark stock units as opened (e.g. an opened bottle of milk).
 
         Args:
             product: Product name (e.g. "Milk") or numeric product ID.
-            amount: Number of units to mark as opened (default 1).
+            amount: How much to mark as opened (default: one package, or one stock unit).
+            unit: "package" (the unit it is bought in) or a unit name such as "oz",
+                "g" or "fl oz". Required for products bought in one unit and stocked
+                in another; otherwise omit it to use the stock unit.
         """
         async with _get_client() as client:
-            return await stock_open(client, product, amount)
+            return await stock_open(client, product, amount, unit=unit)
 
     @mcp.tool()
     async def stock_search_tool(query: str) -> str:
@@ -296,18 +317,25 @@ def create_mcp_server() -> FastMCP:
 
     @mcp.tool()
     async def shopping_list_add_tool(
-        product: str, amount: float = 1.0, list_id: int = 1, note: str | None = None
+        product: str,
+        amount: float | None = None,
+        list_id: int = 1,
+        note: str | None = None,
+        unit: str | None = None,
     ) -> str:
         """Add a product to the shopping list.
 
         Args:
             product: Product name (e.g. "Butter") or numeric product ID.
-            amount: Quantity to buy (default 1).
+            amount: Quantity to buy (default: one package, or one stock unit).
             list_id: Shopping list ID (default 1).
             note: Optional free-text note (e.g. "salted" or "organic").
+            unit: "package" (the unit it is bought in) or a unit name such as "oz",
+                "g" or "fl oz". Required for products bought in one unit and stocked
+                in another; otherwise omit it to use the stock unit.
         """
         async with _get_client() as client:
-            return await shopping_list_add(client, product, amount, list_id, note)
+            return await shopping_list_add(client, product, amount, list_id, note, unit=unit)
 
     @mcp.tool()
     async def shopping_list_update_tool(item_id: int, data: str) -> str:
@@ -318,7 +346,8 @@ def create_mcp_server() -> FastMCP:
         Args:
             item_id: The shopping list item ID (from shopping_list_view_tool output).
             data: JSON object with fields to update. Supported fields include
-                  "amount" (number), "note" (string), and "product_id" (integer).
+                  "amount" (number), "unit" (with amount, see stock_add_tool),
+                  "note" (string), and "product_id" (integer).
                   Example: '{"amount": 3, "note": "unsalted"}'.
         """
         async with _get_client() as client:
@@ -360,7 +389,9 @@ def create_mcp_server() -> FastMCP:
             return await shopping_list_add_missing(client, list_id)
 
     @mcp.tool()
-    async def shopping_list_set_amount_tool(item_id: int, amount: float) -> str:
+    async def shopping_list_set_amount_tool(
+        item_id: int, amount: float, unit: str | None = None
+    ) -> str:
         """Change the quantity for a shopping list item.
 
         A simpler alternative to shopping_list_update_tool when you only
@@ -369,9 +400,12 @@ def create_mcp_server() -> FastMCP:
         Args:
             item_id: The shopping list item ID (from shopping_list_view_tool).
             amount: New quantity.
+            unit: "package" (the unit it is bought in) or a unit name such as "oz",
+                "g" or "fl oz". Required for products bought in one unit and stocked
+                in another; otherwise omit it to use the stock unit.
         """
         async with _get_client() as client:
-            return await shopping_list_set_amount(client, item_id, amount)
+            return await shopping_list_set_amount(client, item_id, amount, unit=unit)
 
     @mcp.tool()
     async def shopping_list_set_note_tool(item_id: int, note: str) -> str:
@@ -454,7 +488,8 @@ def create_mcp_server() -> FastMCP:
             name: Recipe name (e.g. "Banana Bread").
             description: Optional description or instructions for the recipe.
             ingredients: JSON array of ingredient objects. Each object should have
-                         "product_id" (integer) and "amount" (number). Use
+                         "product_id" (integer) and "amount" (number), plus "unit" for
+                         products bought in one unit and stocked in another. Use
                          stock_search_tool to find product IDs.
                          Example: '[{"product_id": 1, "amount": 2}, {"product_id": 5, "amount": 0.5}]'.
         """
@@ -475,7 +510,8 @@ def create_mcp_server() -> FastMCP:
             name: Recipe name (e.g. "Banana Bread").
             description: Optional description or instructions.
             ingredients: JSON array of ingredient objects. Each should have
-                         "product" (name string) and "amount" (number).
+                         "product" (name string) and "amount" (number), plus "unit" for
+                         products bought in one unit and stocked in another.
                          Example: '[{"product": "Flour", "amount": 2}, {"product": "Banana", "amount": 3}]'.
         """
         parsed_ingredients = _parse_json_arg(ingredients, "ingredients")
@@ -501,16 +537,21 @@ def create_mcp_server() -> FastMCP:
             return await recipe_update(client, recipe, name, description)
 
     @mcp.tool()
-    async def recipe_add_ingredient_tool(recipe: str, product: str, amount: float = 1.0) -> str:
+    async def recipe_add_ingredient_tool(
+        recipe: str, product: str, amount: float | None = None, unit: str | None = None
+    ) -> str:
         """Add an ingredient to an existing recipe using the product name.
 
         Args:
             recipe: Recipe name or ID.
             product: Product name (e.g. "Flour") — resolved automatically.
-            amount: Quantity needed for the recipe (default 1).
+            amount: Quantity needed (default: one package, or one stock unit).
+            unit: "package" (the unit it is bought in) or a unit name such as "oz",
+                "g" or "fl oz". Required for products bought in one unit and stocked
+                in another; otherwise omit it to use the stock unit.
         """
         async with _get_client() as client:
-            return await recipe_add_ingredient(client, recipe, product, amount)
+            return await recipe_add_ingredient(client, recipe, product, amount, unit=unit)
 
     @mcp.tool()
     async def recipe_remove_ingredient_tool(position_id: int) -> str:
@@ -1073,7 +1114,8 @@ def create_mcp_server() -> FastMCP:
 
         Args:
             items: JSON array of confirmed apply items. Each item supports:
-                product_id and amount (required), price (purchase price for
+                product_id and amount (required), unit ("package" or a unit name;
+                required when the preview's units_note asks for one), price (purchase price for
                 this line), location (storage location name or ID, e.g.
                 "Fridge"), store (store/vendor name or ID, e.g.
                 "Farmers Market"), best_before_date (YYYY-MM-DD),
@@ -1093,7 +1135,8 @@ def create_mcp_server() -> FastMCP:
         will propose explicit shopping-item actions without applying them.
 
         Args:
-            items: JSON array of confirmed apply items, each with product_id and amount.
+            items: JSON array of confirmed apply items, each with product_id and amount, plus
+                "unit" where the product needs one. Amounts in the reply are in stock units.
             list_id: Shopping list ID to reconcile against.
         """
         parsed_items = _parse_json_arg(items, "items")

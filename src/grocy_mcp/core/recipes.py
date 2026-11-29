@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from grocy_mcp.client import GrocyClient
 from grocy_mcp.core.resolve import resolve_product, resolve_recipe
+from grocy_mcp.core.units import all_product_units, product_units
 
 
 async def recipes_list(client: GrocyClient) -> str:
@@ -38,11 +39,16 @@ async def recipe_details(client: GrocyClient, recipe: str) -> str:
     if description:
         lines.append(f"  Description: {description}")
 
+    measures = await all_product_units(client, products)
     if recipe_positions:
         lines.append("  Ingredients:")
         for pos in recipe_positions:
             prod_name = product_map.get(pos.get("product_id"), f"Product {pos.get('product_id')}")
             amount = pos.get("amount", "?")
+            measure = measures.get(int(pos.get("product_id") or 0))
+            # A presence-only ingredient's amount is in a unit of its own.
+            if measure and amount != "?" and not pos.get("only_check_single_unit_in_stock"):
+                amount = measure.describe(amount)
             lines.append(f"    - {prod_name}: {amount}")
     else:
         lines.append("  Ingredients: none listed")
@@ -94,14 +100,17 @@ async def recipe_consume_preview(client: GrocyClient, recipe: str) -> str:
     for s in stock_items:
         stock_map[s.get("product_id")] = s.get("amount", 0)
 
+    measures = await all_product_units(client, products)
     lines = [f"Preview — consuming recipe '{recipe}' would deduct:"]
     for pos in recipe_positions:
         pid = pos.get("product_id")
         prod_name = product_map.get(pid, f"Product {pid}")
         needed = pos.get("amount", 0)
         in_stock = stock_map.get(pid, 0)
-        status = "OK" if in_stock >= needed else f"SHORT (have {in_stock})"
-        lines.append(f"  {prod_name}: {needed} — {status}")
+        measure = measures.get(int(pid or 0))
+        show = measure.describe if measure else str
+        status = "OK" if in_stock >= needed else f"SHORT (have {show(in_stock)})"
+        lines.append(f"  {prod_name}: {show(needed)} — {status}")
 
     return "\n".join(lines)
 
@@ -121,8 +130,19 @@ async def recipe_create(
 ) -> str:
     """Create a new recipe with optional ingredients.
 
-    Ingredients are dicts with 'product_id' and 'amount' keys.
+    Ingredients are dicts with 'product_id' and 'amount' keys, and 'unit' where needed.
     """
+    # Convert every amount first, so a unit problem leaves no half-made recipe behind.
+    prepared = []
+    for ingredient in ingredients or []:
+        ingredient = dict(ingredient)
+        unit = ingredient.pop("unit", None)
+        presence_only = ingredient.get("only_check_single_unit_in_stock")
+        if ingredient.get("product_id") and not presence_only:
+            measure = await product_units(client, ingredient["product_id"], unit)
+            if "amount" in ingredient or unit or measure.converted:
+                ingredient["amount"] = measure.to_stock(ingredient.get("amount"), unit)
+        prepared.append(ingredient)
     recipe_data: dict = {"name": name}
     if description:
         recipe_data["description"] = description
@@ -130,11 +150,10 @@ async def recipe_create(
     recipe_id = await client.create_object("recipes", recipe_data)
 
     ingredient_count = 0
-    if ingredients:
-        for ingredient in ingredients:
-            pos_data = {"recipe_id": recipe_id, **ingredient}
-            await client.create_object("recipes_pos", pos_data)
-            ingredient_count += 1
+    for ingredient in prepared:
+        pos_data = {"recipe_id": recipe_id, **ingredient}
+        await client.create_object("recipes_pos", pos_data)
+        ingredient_count += 1
 
     return f"Recipe '{name}' created (ID {recipe_id}) with {ingredient_count} ingredient(s)."
 
@@ -147,7 +166,7 @@ async def recipe_create_by_name(
 ) -> str:
     """Create a recipe with ingredients specified by product name.
 
-    Each ingredient dict should have 'product' (name) and 'amount'.
+    Each ingredient dict should have 'product' (name) and 'amount', and 'unit' where needed.
     Product names are resolved to IDs automatically.
     """
     recipe_data: dict = {"name": name}
@@ -161,9 +180,11 @@ async def recipe_create_by_name(
     if ingredients:
         for ingredient in ingredients:
             product_name = ingredient.get("product", "")
-            amount = ingredient.get("amount", 1)
             try:
                 product_id = await resolve_product(client, product_name)
+                unit = ingredient.get("unit")
+                measure = await product_units(client, product_id, unit)
+                amount = measure.to_stock(ingredient.get("amount"), unit)
                 pos_data = {"recipe_id": recipe_id, "product_id": product_id, "amount": amount}
                 await client.create_object("recipes_pos", pos_data)
                 ingredient_count += 1
@@ -201,14 +222,18 @@ async def recipe_add_ingredient(
     client: GrocyClient,
     recipe: str,
     product: str,
-    amount: float = 1.0,
+    amount: float | None = None,
+    unit: str | None = None,
 ) -> str:
-    """Add an ingredient to an existing recipe by product name."""
+    """Add an ingredient to a recipe. Without an amount: one package (or one stock unit)."""
     recipe_id = await resolve_recipe(client, recipe)
     product_id = await resolve_product(client, product)
+    measure = await product_units(client, product_id, unit)
+    amount = measure.to_stock(amount, unit)
     pos_data = {"recipe_id": recipe_id, "product_id": product_id, "amount": amount}
     pos_id = await client.create_object("recipes_pos", pos_data)
-    return f"Added '{product}' (amount {amount}) to recipe '{recipe}' (position ID {pos_id})."
+    shown = measure.describe(amount)
+    return f"Added '{product}' (amount {shown}) to recipe '{recipe}' (position ID {pos_id})."
 
 
 async def recipe_remove_ingredient(client: GrocyClient, position_id: int) -> str:
